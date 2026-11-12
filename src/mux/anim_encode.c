@@ -12,12 +12,12 @@
 
 #include <assert.h>
 #include <limits.h>
-#include <math.h>  // for pow()
+#include <math.h>    // for pow()
+#include <stddef.h>  // for ptrdiff_t, size_t
 #include <stdio.h>
 #include <stdlib.h>  // for abs()
 #include <string.h>
 
-#include "src/enc/vp8i_enc.h"
 #include "src/mux/animi.h"
 #include "src/utils/utils.h"
 #include "src/webp/decode.h"
@@ -627,6 +627,15 @@ static WEBP_INLINE int clip(int64_t v, int min_v, int max_v) {
   return (v < min_v) ? min_v : (v > max_v) ? max_v : (int)v;
 }
 
+// Validates that 'picture' has valid dimensions, colorspace, strides, and
+// allocated plane buffers.
+WEBP_NODISCARD static int ValidateAllocatedPicture(
+    const WebPPicture* const picture) {
+  WebPPicture view;
+  if (picture == NULL) return 0;
+  return WebPPictureView(picture, 0, 0, picture->width, picture->height, &view);
+}
+
 int WebPAnimEncoderRefineRect(const WebPPicture* const prev_canvas,
                               const WebPPicture* const curr_canvas,
                               int is_lossless, float quality,
@@ -634,8 +643,8 @@ int WebPAnimEncoderRefineRect(const WebPPicture* const prev_canvas,
                               int* const width, int* const height) {
   FrameRectangle rect;
   int right, left, bottom, top;
-  if (!WebPValidateAllocatedPicture(prev_canvas) ||
-      !WebPValidateAllocatedPicture(curr_canvas) ||
+  if (!ValidateAllocatedPicture(prev_canvas) ||
+      !ValidateAllocatedPicture(curr_canvas) ||
       prev_canvas->width != curr_canvas->width ||
       prev_canvas->height != curr_canvas->height || !prev_canvas->use_argb ||
       !curr_canvas->use_argb || x_offset == NULL || y_offset == NULL ||
@@ -670,8 +679,8 @@ static void DisposeFrameRectangle(int dispose_method,
   }
 }
 
-static uint32_t RectArea(const FrameRectangle* const rect) {
-  return (uint32_t)rect->width * rect->height;
+static size_t RectArea(const FrameRectangle* const rect) {
+  return (size_t)rect->width * rect->height;
 }
 
 WEBP_NODISCARD static int IsLosslessBlendingPossible(
@@ -816,7 +825,7 @@ WEBP_NODISCARD static int FlattenSimilarBlocks(const WebPPicture* const src,
       }
       carryover_mask_block += block_size;
     }
-    carryover_mask_row += block_size * rect->width;
+    carryover_mask_row += (ptrdiff_t)block_size * rect->width;
   }
   return modified;
 }
@@ -1053,8 +1062,7 @@ static WebPEncodingError GenerateCandidates(
     if (use_blending_ll) {
       // Reset the whole carryover mask to "all pixels are explicitly encoded in
       // this current frame".
-      memset(enc->candidate_carryover_mask, 0,
-             params->rect_ll.width * params->rect_ll.height);
+      memset(enc->candidate_carryover_mask, 0, RectArea(&params->rect_ll));
       enc->curr_canvas_copy_modified =
           IncreaseTransparency(canvas_carryover, &params->rect_ll, curr_canvas,
                                enc->candidate_carryover_mask);
@@ -1074,8 +1082,7 @@ static WebPEncodingError GenerateCandidates(
     if (use_blending_lossy) {
       // Reset the whole carryover mask to "all pixels are explicitly encoded in
       // this current frame".
-      memset(enc->candidate_carryover_mask, 0,
-             params->rect_lossy.width * params->rect_lossy.height);
+      memset(enc->candidate_carryover_mask, 0, RectArea(&params->rect_lossy));
       enc->curr_canvas_copy_modified = FlattenSimilarBlocks(
           canvas_carryover, &params->rect_lossy, curr_canvas,
           config_lossy->quality, enc->candidate_carryover_mask);
@@ -1624,6 +1631,7 @@ int WebPAnimEncoderAdd(WebPAnimEncoder* enc, WebPPicture* frame, int timestamp,
   }
 
   if (frame != NULL) {
+    frame->error_code = VP8_ENC_OK;
     if (frame->width != enc->canvas_width ||
         frame->height != enc->canvas_height) {
       frame->error_code = VP8_ENC_ERROR_INVALID_CONFIGURATION;
@@ -1631,7 +1639,7 @@ int WebPAnimEncoderAdd(WebPAnimEncoder* enc, WebPPicture* frame, int timestamp,
       return 0;
     }
 
-    if (!WebPValidateAllocatedPicture(frame)) {
+    if (!ValidateAllocatedPicture(frame)) {
       MarkError2(enc, "ERROR adding frame. WebPEncodingError",
                  frame->error_code);
       return 0;
